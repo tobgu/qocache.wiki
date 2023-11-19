@@ -1,0 +1,2014 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>cache: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">github.com/tobgu/qocache/cache/cache.go (100.0%)</option>
+				
+				<option value="file1">github.com/tobgu/qocache/config/config.go (68.3%)</option>
+				
+				<option value="file2">github.com/tobgu/qocache/http/auth.go (90.0%)</option>
+				
+				<option value="file3">github.com/tobgu/qocache/http/compression.go (82.2%)</option>
+				
+				<option value="file4">github.com/tobgu/qocache/http/http.go (79.5%)</option>
+				
+				<option value="file5">github.com/tobgu/qocache/http/http_status.go (0.0%)</option>
+				
+				<option value="file6">github.com/tobgu/qocache/http/log.go (0.0%)</option>
+				
+				<option value="file7">github.com/tobgu/qocache/http/middleware.go (100.0%)</option>
+				
+				<option value="file8">github.com/tobgu/qocache/http/panic.go (46.2%)</option>
+				
+				<option value="file9">github.com/tobgu/qocache/http/server.go (84.6%)</option>
+				
+				<option value="file10">github.com/tobgu/qocache/http/statistics.go (100.0%)</option>
+				
+				<option value="file11">github.com/tobgu/qocache/qlog/qlog.go (46.7%)</option>
+				
+				<option value="file12">github.com/tobgu/qocache/qlog/syslog.go (0.0%)</option>
+				
+				<option value="file13">github.com/tobgu/qocache/query/query.go (83.2%)</option>
+				
+				<option value="file14">github.com/tobgu/qocache/statistics/statistics.go (98.4%)</option>
+				
+				<option value="file15">github.com/tobgu/qocache/strings/strings.go (75.0%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">package cache
+
+import (
+        "container/list"
+        "fmt"
+        "sync"
+        "time"
+        "unsafe"
+)
+
+type Cache interface {
+        Put(key string, item interface{}, byteSize int) error
+        Get(key string) (interface{}, bool)
+        Stats() CacheStats
+}
+
+// 16 bytes for string head
+// 8 for pointer to element
+// 40 bytes map entry overhead estimate for now (see https://stackoverflow.com/questions/15313105/memory-overhead-of-maps-in-go)
+const mapEntrySize = 16 + 8 + 40
+
+const maxStatHistory = 1000
+
+type LruCache struct {
+        lock              *sync.Mutex
+        keyMap            map[string]*list.Element // mapEntrySize / entry
+        lruList           *list.List
+        maxSize           int
+        currentSize       int
+        maxAge            time.Duration
+        timesToEviction   []time.Duration
+        ageEvictionCount  int
+        sizeEvictionCount int
+        replaceCount      int
+        lastStat          time.Time
+}
+
+type cacheEntry struct {
+        // 40 byte overhead for the Element
+        item       interface{}
+        createTime time.Time
+        key        string
+        size       int
+}
+
+func newCacheEntry(key string, item interface{}, itemSize int) cacheEntry <span class="cov8" title="1">{
+        return cacheEntry{
+                item:       item,
+                createTime: time.Now(),
+                key:        key,
+                // See struct definition for the reasoning behind the below numbers
+                size: 40 + int(unsafe.Sizeof(cacheEntry{})) + len(key) + itemSize + mapEntrySize,
+        }
+}</span>
+
+func (ce *cacheEntry) hasExpired(maxAge time.Duration) bool <span class="cov8" title="1">{
+        return maxAge &gt; 0 &amp;&amp; time.Since(ce.createTime) &gt; maxAge
+}</span>
+
+func (c *LruCache) Put(key string, item interface{}, byteSize int) error <span class="cov8" title="1">{
+        c.lock.Lock()
+        defer c.lock.Unlock()
+
+        if elem, ok := c.keyMap[key]; ok </span><span class="cov8" title="1">{
+                c.remove(elem, false)
+                c.replaceCount++
+        }</span>
+
+        <span class="cov8" title="1">newEntry := newCacheEntry(key, item, byteSize)
+
+        // Evict old entries if needed to fit new entry in cache
+        for c.currentSize+newEntry.size &gt; c.maxSize </span><span class="cov8" title="1">{
+                elem := c.lruList.Back()
+                removed := c.remove(elem, true)
+                if !removed </span><span class="cov8" title="1">{
+                        return fmt.Errorf("cannot fit %d bytes in cache", newEntry.size)
+                }</span>
+                <span class="cov8" title="1">c.sizeEvictionCount++</span>
+        }
+
+        <span class="cov8" title="1">elem := c.lruList.PushFront(newEntry)
+        c.keyMap[key] = elem
+        c.currentSize += newEntry.size
+        return nil</span>
+}
+
+func (c *LruCache) Get(key string) (interface{}, bool) <span class="cov8" title="1">{
+        c.lock.Lock()
+        defer c.lock.Unlock()
+
+        elem, ok := c.keyMap[key]
+        if !ok </span><span class="cov8" title="1">{
+                return nil, false
+        }</span>
+
+        <span class="cov8" title="1">entry := elem.Value.(cacheEntry)
+        if entry.hasExpired(c.maxAge) </span><span class="cov8" title="1">{
+                c.remove(elem, true)
+                c.ageEvictionCount++
+                return nil, false
+        }</span>
+
+        <span class="cov8" title="1">c.lruList.MoveToFront(elem)
+        return entry.item, true</span>
+}
+
+type CacheStats struct {
+        TimeToEviction []time.Duration
+        ByteSize       int
+        ItemCount      int
+        AgeEvictCount  int
+        SizeEvictCount int
+        ReplaceCount   int
+        StatDuration   time.Duration
+}
+
+func (c *LruCache) Stats() CacheStats <span class="cov8" title="1">{
+        newTimesToEviction := make([]time.Duration, 0, maxStatHistory)
+        c.lock.Lock()
+        defer c.lock.Unlock()
+
+        lastStat := time.Now()
+        stat := CacheStats{
+                TimeToEviction: c.timesToEviction,
+                ByteSize:       c.currentSize,
+                ItemCount:      len(c.keyMap),
+                AgeEvictCount:  c.ageEvictionCount,
+                SizeEvictCount: c.sizeEvictionCount,
+                ReplaceCount:   c.replaceCount,
+                StatDuration:   lastStat.Sub(c.lastStat),
+        }
+        c.lastStat = lastStat
+        c.timesToEviction = newTimesToEviction
+        c.ageEvictionCount = 0
+        c.sizeEvictionCount = 0
+        c.replaceCount = 0
+        return stat
+}</span>
+
+// Returns true if the element is removed, false otherwise
+func (c *LruCache) remove(elem *list.Element, isEvicted bool) bool <span class="cov8" title="1">{
+        if elem == nil </span><span class="cov8" title="1">{
+                return false
+        }</span>
+
+        <span class="cov8" title="1">entry := elem.Value.(cacheEntry)
+        timeToEviction := time.Since(entry.createTime)
+        if isEvicted &amp;&amp; len(c.timesToEviction) &lt; maxStatHistory </span><span class="cov8" title="1">{
+                c.timesToEviction = append(c.timesToEviction, timeToEviction)
+        }</span>
+
+        <span class="cov8" title="1">delete(c.keyMap, entry.key)
+        c.lruList.Remove(elem)
+        c.currentSize -= entry.size
+        return true</span>
+}
+
+// Don't allow cache sizes less than 1 Mb to avoid edge cases
+// with very small caches.
+const minMaxSize = 1000000
+
+func New(maxSize int, maxAge time.Duration) *LruCache <span class="cov8" title="1">{
+        if maxSize &lt;= minMaxSize </span><span class="cov8" title="1">{
+                maxSize = minMaxSize
+        }</span>
+
+        <span class="cov8" title="1">return &amp;LruCache{
+                lock:    &amp;sync.Mutex{},
+                keyMap:  make(map[string]*list.Element),
+                lruList: list.New(),
+                maxSize: maxSize,
+                maxAge:  maxAge,
+                // Rough estimate of the overhead of this structure
+                currentSize: int(unsafe.Sizeof(LruCache{})),
+                lastStat:    time.Now()}</span>
+}
+
+// TODO: Make thread safety optional?
+// TODO: In addition to byte size make it possible to set a maxCount
+// TODO: Make maximum history size configurable
+// TODO: Move to own repo?
+// TODO: Count number of history entries that could not be written because of overflow
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">package config
+
+import (
+        "github.com/spf13/pflag"
+        "github.com/spf13/viper"
+        "strings"
+)
+
+/*
+  -h --help                     Show this screen
+  -p PORT --port=PORT           Port [default: 8888]
+  -s MAX_SIZE --size=MAX_SIZE   Max cache size, bytes [default: 1000000000]
+  -a MAX_AGE --age=MAX_AGE      Max age of cached item, seconds. 0 = never expire. [default: 0]
+  -b BUFFER_SIZE --statistics-buffer-size=BUFFER_SIZE  Number of entries to store in statistics
+                                                       ring buffer. [default: 1000]
+  -c PATH_TO_CERT --cert-file=PATH_TO_CERT   Path to PEM file containing private key and certificate for SSL
+  -ca PATH_TO_CA --ca-file=PATH_TO_CA   Path to CA file, if provided client certificates will be checked against this ca
+  -d --debug   Run in debug mode
+  -ba &lt;USER&gt;:&lt;PASSWORD&gt; --basic-auth=&lt;USER&gt;:&lt;PASSWORD&gt;   Enable basic auth, requires that SSL is enabled.
+*/
+
+type Config struct {
+        Size                 int    `mapstructure:"size"`
+        Port                 int    `mapstructure:"port"`
+        HTTPStatusPort       int    `mapstructure:"http-status-port"`
+        Age                  int    `mapstructure:"age"`
+        StatisticsBufferSize int    `mapstructure:"statistics-buffer-size"`
+        ReadHeaderTimeout    int    `mapstructure:"read-header-timeout"`
+        ReadTimeout          int    `mapstructure:"read-timeout"`
+        WriteTimeout         int    `mapstructure:"write-timeout"`
+        HttpPprof            bool   `mapstructure:"http-pprof"`
+        RequestLog           bool   `mapstructure:"request-log"`
+        UseSyslog            bool   `mapstructure:"use-syslog"`
+        LogDestination       string `mapstructure:"log-destination"`
+        CAFile               string `mapstructure:"ca-file"`
+        CertFile             string `mapstructure:"cert-file"`
+        KeyFile              string `mapstructure:"key-file"`
+        BasicAuth            string `mapstructure:"basic-auth"`
+}
+
+func init() <span class="cov8" title="1">{
+        viper.SetConfigName("qocache-conf")
+        viper.AddConfigPath(".")
+        viper.SetEnvPrefix("QOCACHE")
+        viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
+        viper.AutomaticEnv()
+        addIntParameter("port", "p", "Port to bind to", 8888)
+        addIntParameter("http-status-port", "t", "If set a non-TLS server will be started in addition to qocache which only serves /status, this can be used for health checks and similar", 0)
+        addIntParameter("size", "s", "Max cache size in bytes", 1000000000)
+        addIntParameter("age", "a", "Max age of cached item in seconds, 0 = never expire", 0)
+        addIntParameter("statistics-buffer-size", "b", "Number of items to store in statistics ring buffer", 1000)
+        addIntParameter("read-header-timeout", "h", "Timeout in seconds for reading HTTP request headers", 20)
+        addIntParameter("read-timeout", "r", "Timeout in seconds for reading request body", 60)
+        addIntParameter("write-timeout", "w", "Timeout in seconds for reading request body and writing response", 120)
+        addBoolParameter("http-pprof", "If HTTP pprof endpoint should be enabled or not", false)
+        addBoolParameter("request-log", "If HTTP request logging should be enabled or not", false)
+        addBoolParameter("use-syslog", "If syslog should be used or not, default false =&gt; log to stderr (DEPRECATED, use --log-destination instead)", false)
+        addStringParameter("log-destination", "Destination for logs, stderr/stdout/syslog (default stderr)", "stderr")
+        addStringParameter("ca-file", "Path to CA certificate authority file, if passed in it will be used to verify client certificates", "")
+        addStringParameter("cert-file", "Path to file containing certificate and optionally private key for server side TLS", "")
+        addStringParameter("key-file", "Path to file containing private key for server side TLS, if not set the key is assumed to be present in cert-file", "")
+}</span>
+
+func bindEnv(name string) <span class="cov8" title="1">{
+        err := viper.BindEnv(name)
+        if err != nil </span><span class="cov0" title="0">{
+                panic(err)</span>
+        }
+}
+
+func addStringParameter(longName, usage, value string) <span class="cov8" title="1">{
+        bindEnv(longName)
+        pflag.String(longName, value, usage)
+}</span>
+
+func addBoolParameter(longName, usage string, value bool) <span class="cov8" title="1">{
+        bindEnv(longName)
+        pflag.Bool(longName, value, usage)
+}</span>
+
+func addIntParameter(longName, shortName, usage string, value int) <span class="cov8" title="1">{
+        bindEnv(longName)
+        pflag.IntP(longName, shortName, value, usage)
+}</span>
+
+func GetConfig() (Config, error) <span class="cov0" title="0">{
+        if err := viper.ReadInConfig(); err != nil </span><span class="cov0" title="0">{
+                // Don't care if the config file is missing
+                if _, ok := err.(viper.ConfigFileNotFoundError); !ok </span><span class="cov0" title="0">{
+                        return Config{}, err
+                }</span>
+        }
+
+        <span class="cov0" title="0">pflag.Parse()
+        err := viper.BindPFlags(pflag.CommandLine)
+        c := Config{}
+        if err != nil </span><span class="cov0" title="0">{
+                return c, err
+        }</span>
+
+        <span class="cov0" title="0">err = viper.Unmarshal(&amp;c)
+        if c.KeyFile == "" </span><span class="cov0" title="0">{
+                c.KeyFile = c.CertFile
+        }</span>
+
+        <span class="cov0" title="0">return c, err</span>
+}
+</pre>
+		
+		<pre class="file" id="file2" style="display: none">package http
+
+import (
+        "crypto/subtle"
+        "github.com/tobgu/qocache/qlog"
+        "net/http"
+)
+
+func withBasicAuth(logger qlog.Logger, confUser, confPassword string) middleware <span class="cov8" title="1">{
+        return func(next http.HandlerFunc) http.HandlerFunc </span><span class="cov8" title="1">{
+                return func(w http.ResponseWriter, r *http.Request) </span><span class="cov8" title="1">{
+                        reqUser, reqPass, ok := r.BasicAuth()
+                        if !ok || subtle.ConstantTimeCompare([]byte(reqUser), []byte(confUser)) != 1 || subtle.ConstantTimeCompare([]byte(reqPass), []byte(confPassword)) != 1 </span><span class="cov8" title="1">{
+                                w.Header().Set("WWW-Authenticate", `Basic realm="Qocache"`)
+                                w.WriteHeader(401)
+                                if _, err := w.Write([]byte("Unauthorised")); err != nil </span><span class="cov0" title="0">{
+                                        logger.Printf("Error writing unauthorized response")
+                                }</span>
+
+                                <span class="cov8" title="1">return</span>
+                        }
+
+                        <span class="cov8" title="1">next(w, r)</span>
+                }
+        }
+}
+</pre>
+		
+		<pre class="file" id="file3" style="display: none">package http
+
+import (
+        "bytes"
+        "fmt"
+        "github.com/pierrec/lz4"
+        "github.com/tobgu/qocache/qlog"
+        "io"
+        "net/http"
+        "strconv"
+        "strings"
+)
+
+type lz4ReaderCloserWrapper struct {
+        io.Reader
+        io.Closer
+}
+
+type lz4FrameWriter struct {
+        http.ResponseWriter
+        buf    *bytes.Buffer
+        logger qlog.Logger
+}
+
+func (w *lz4FrameWriter) Write(p []byte) (int, error) <span class="cov8" title="1">{
+        return w.buf.Write(p)
+}</span>
+
+func (w *lz4FrameWriter) Close() error <span class="cov8" title="1">{
+        lz4Writer := lz4.NewWriter(w.ResponseWriter)
+        lz4Writer.Size = uint64(w.buf.Len())
+
+        _, err := lz4Writer.Write(w.buf.Bytes())
+        if err != nil </span><span class="cov0" title="0">{
+                w.logger.Printf("Error lz4 compressing: %v", err)
+                return err
+        }</span>
+
+        <span class="cov8" title="1">return lz4Writer.Close()</span>
+}
+
+type lz4BlockWriter struct {
+        http.ResponseWriter
+        buf    *bytes.Buffer
+        logger qlog.Logger
+}
+
+func (w *lz4BlockWriter) Write(b []byte) (int, error) <span class="cov8" title="1">{
+        return w.buf.Write(b)
+}</span>
+
+func (w *lz4BlockWriter) Close() error <span class="cov8" title="1">{
+        if w.buf.Len() &gt; 0 </span><span class="cov8" title="1">{
+                var ht [1 &lt;&lt; 16]int
+                dst := make([]byte, lz4.CompressBlockBound(w.buf.Len()+lz4BlockHeaderLen))
+                bufLen, err := lz4.CompressBlock(w.buf.Bytes(), dst[lz4BlockHeaderLen:], ht[:])
+                if err != nil </span><span class="cov0" title="0">{
+                        w.logger.Printf("Error lz4 block compressing: %v", err)
+                        return err
+                }</span>
+
+                <span class="cov8" title="1">if bufLen == 0 || bufLen &gt;= w.buf.Len() </span><span class="cov8" title="1">{
+                        // Content uncompressible, return as is
+                        w.logger.Printf("Uncompressible content!")
+                        w.ResponseWriter.Header().Del("Content-Encoding")
+                        _, err := w.ResponseWriter.Write(w.buf.Bytes())
+                        if err != nil </span><span class="cov0" title="0">{
+                                w.logger.Printf("Error writing lz4 block uncompressed: %v", err)
+                                return err
+                        }</span>
+
+                        <span class="cov8" title="1">return nil</span>
+                }
+
+                // Store the len as a preamble to the data for now. This limits the uncompressed size to
+                // 4 Gb but is interoperable with the Python lib. Could be changed to some out of band
+                // transmission (an HTTP header?) to allow for bigger sizes and potentially interop with
+                // other libraries.
+                <span class="cov8" title="1">storeLen(dst, uint32(w.buf.Len()))
+                _, err = w.ResponseWriter.Write(dst[:bufLen+lz4BlockHeaderLen])
+                if err != nil </span><span class="cov0" title="0">{
+                        w.logger.Printf("Error writing lz4 block compressed: %v", err)
+                        return err
+                }</span>
+
+                <span class="cov8" title="1">return nil</span>
+        }
+
+        <span class="cov0" title="0">return nil</span>
+}
+
+type lz4BlockReaderCloser struct {
+        io.ReadCloser
+        uncompressedBuf  []byte
+        compressedBufLen int
+        bytesRead        int
+}
+
+func newLz4BlockReaderCloser(contentLength int, rc io.ReadCloser) *lz4BlockReaderCloser <span class="cov8" title="1">{
+        return &amp;lz4BlockReaderCloser{ReadCloser: rc, compressedBufLen: contentLength - lz4BlockHeaderLen}
+}</span>
+
+func (r *lz4BlockReaderCloser) bufLen() (uint32, error) <span class="cov8" title="1">{
+        var header [lz4BlockHeaderLen]byte
+        bytesRead := 0
+        for bytesRead &lt; lz4BlockHeaderLen </span><span class="cov8" title="1">{
+                n, err := r.ReadCloser.Read(header[bytesRead:])
+                bytesRead += n
+                if err != nil </span><span class="cov0" title="0">{
+                        return 0, err
+                }</span>
+        }
+
+        <span class="cov8" title="1">l := loadLen(header[:])
+        return l, nil</span>
+}
+
+func (r *lz4BlockReaderCloser) Read(b []byte) (int, error) <span class="cov8" title="1">{
+        if r.uncompressedBuf == nil </span><span class="cov8" title="1">{
+                l, err := r.bufLen()
+                if err != nil </span><span class="cov0" title="0">{
+                        return 0, fmt.Errorf("LZ4 block read buffer len: %w", err)
+                }</span>
+
+                <span class="cov8" title="1">r.uncompressedBuf = make([]byte, int(l))
+                compressedBuf := make([]byte, r.compressedBufLen)
+                bytesRead := 0
+                for bytesRead &lt; r.compressedBufLen </span><span class="cov8" title="1">{
+                        n, err := r.ReadCloser.Read(compressedBuf[bytesRead:])
+                        bytesRead += n
+                        if err != nil &amp;&amp; err != io.EOF </span><span class="cov0" title="0">{
+                                return 0, fmt.Errorf("LZ4 block read buffer: %w", err)
+                        }</span>
+                }
+
+                <span class="cov8" title="1">size, err := lz4.UncompressBlock(compressedBuf, r.uncompressedBuf)
+                if err != nil </span><span class="cov0" title="0">{
+                        return 0, fmt.Errorf("LZ4 block uncompress: %w", err)
+                }</span>
+
+                <span class="cov8" title="1">if size != len(r.uncompressedBuf) </span><span class="cov0" title="0">{
+                        return 0, fmt.Errorf("unexpected uncompressed size, was: %d, expected: %d", size, len(r.uncompressedBuf))
+                }</span>
+        }
+
+        <span class="cov8" title="1">l := copy(b, r.uncompressedBuf[r.bytesRead:])
+        r.bytesRead += l
+        var err error
+        if r.bytesRead == len(r.uncompressedBuf) </span><span class="cov8" title="1">{
+                err = io.EOF
+        }</span>
+
+        <span class="cov8" title="1">return l, err</span>
+}
+
+// Consistent with how the Python library stores uncompressed len
+const lz4BlockHeaderLen = 4
+
+func loadLen(c []byte) uint32 <span class="cov8" title="1">{
+        return uint32(c[0]) | uint32(c[1])&lt;&lt;8 | uint32(c[2])&lt;&lt;16 | uint32(c[3])&lt;&lt;24
+}</span>
+
+func storeLen(c []byte, l uint32) <span class="cov8" title="1">{
+        c[0] = byte(l &amp; 0xff)
+        c[1] = byte((l &gt;&gt; 8) &amp; 0xff)
+        c[2] = byte((l &gt;&gt; 16) &amp; 0xff)
+        c[3] = byte((l &gt;&gt; 24) &amp; 0xff)
+}</span>
+
+func withLz4(app *application) middleware <span class="cov8" title="1">{
+        return func(next http.HandlerFunc) http.HandlerFunc </span><span class="cov8" title="1">{
+                return func(w http.ResponseWriter, r *http.Request) </span><span class="cov8" title="1">{
+                        if r.Header.Get("Content-Encoding") == "lz4-frame" </span><span class="cov8" title="1">{
+                                r.Body = lz4ReaderCloserWrapper{Reader: lz4.NewReader(r.Body), Closer: r.Body}
+                        }</span> else<span class="cov8" title="1"> if r.Header.Get("Content-Encoding") == "lz4" </span><span class="cov8" title="1">{
+                                cl, err := strconv.Atoi(r.Header.Get("Content-Length"))
+                                if err != nil || cl &lt; 0 </span><span class="cov0" title="0">{
+                                        app.badRequest(w, "Invalid content length: %s", r.Header.Get("Content-Length"))
+                                        return
+                                }</span>
+                                <span class="cov8" title="1">r.Body = newLz4BlockReaderCloser(cl, r.Body)</span>
+                        }
+
+                        <span class="cov8" title="1">if strings.Contains(r.Header.Get("Accept-Encoding"), "lz4-frame") </span><span class="cov8" title="1">{
+                                w.Header().Set("Content-Encoding", "lz4-frame")
+                                frameWriter := &amp;lz4FrameWriter{ResponseWriter: w, buf: &amp;bytes.Buffer{}, logger: app.logger}
+                                w = frameWriter
+                                defer frameWriter.Close()
+                        }</span> else<span class="cov8" title="1"> if strings.Contains(r.Header.Get("Accept-Encoding"), "lz4") </span><span class="cov8" title="1">{
+                                w.Header().Set("Content-Encoding", "lz4")
+                                blockWriter := &amp;lz4BlockWriter{ResponseWriter: w, buf: &amp;bytes.Buffer{}, logger: app.logger}
+                                w = blockWriter
+                                defer blockWriter.Close()
+                        }</span>
+
+                        <span class="cov8" title="1">next.ServeHTTP(w, r)</span>
+                }
+        }
+}
+</pre>
+		
+		<pre class="file" id="file4" style="display: none">package http
+
+import (
+        "encoding/json"
+        "fmt"
+        "github.com/gorilla/mux"
+        qf "github.com/tobgu/qframe"
+        "github.com/tobgu/qframe/config/csv"
+        "github.com/tobgu/qframe/config/newqf"
+        "github.com/tobgu/qframe/types"
+        "github.com/tobgu/qocache/cache"
+        "github.com/tobgu/qocache/config"
+        "github.com/tobgu/qocache/qlog"
+        "github.com/tobgu/qocache/query"
+        "github.com/tobgu/qocache/statistics"
+        qostrings "github.com/tobgu/qocache/strings"
+        "io"
+        "net/http"
+        "net/http/pprof"
+        "regexp"
+        "strconv"
+        "strings"
+        "time"
+)
+
+const (
+        contentTypeJson = "application/json"
+        contentTypeCsv  = "text/csv"
+)
+
+type application struct {
+        cache  cache.Cache
+        stats  *statistics.Statistics
+        logger qlog.Logger
+}
+
+var charsetRegex = regexp.MustCompile("charset=([A-Za-z0-9_-]+)")
+
+func trim(s string) string <span class="cov8" title="1">{
+        return strings.Trim(s, " ")
+}</span>
+
+func headerToKeyValues(headers http.Header, headerName string) (map[string]interface{}, error) <span class="cov8" title="1">{
+        keyVals := make(map[string]interface{})
+        h := trim(headers.Get(headerName))
+        if strings.HasPrefix(h, "{") </span><span class="cov8" title="1">{
+                // Assume JSON dict
+                d := json.NewDecoder(strings.NewReader(h))
+                d.UseNumber()
+                err := d.Decode(&amp;keyVals)
+                if err != nil </span><span class="cov0" title="0">{
+                        err = fmt.Errorf("could not JSON decode content in header %s: %s. %s", headerName, h, err.Error())
+                }</span>
+
+                <span class="cov8" title="1">for k, v := range keyVals </span><span class="cov8" title="1">{
+                        if t, ok := v.(json.Number); ok </span><span class="cov8" title="1">{
+                                if i, err := t.Int64(); err == nil </span><span class="cov8" title="1">{
+                                        keyVals[k] = int(i)
+                                }</span> else<span class="cov8" title="1"> if f, err := t.Float64(); err == nil </span><span class="cov8" title="1">{
+                                        keyVals[k] = f
+                                }</span> else<span class="cov0" title="0"> {
+                                        keyVals[k] = t.String()
+                                }</span>
+                        }
+                }
+
+                <span class="cov8" title="1">return keyVals, err</span>
+        }
+
+        // Key-val format: key=val,key2=val2, ...
+        <span class="cov8" title="1">for _, kv := range strings.Split(headers.Get(headerName), ";") </span><span class="cov8" title="1">{
+                if kv != "" </span><span class="cov8" title="1">{
+                        kvSlice := strings.Split(kv, "=")
+                        if len(kvSlice) != 2 </span><span class="cov0" title="0">{
+                                return nil, fmt.Errorf("invalid key=value pair in %s: %s", headerName, kv)
+                        }</span>
+                        <span class="cov8" title="1">keyVals[trim(kvSlice[0])] = trim(kvSlice[1])</span>
+                }
+        }
+
+        <span class="cov8" title="1">for k, v := range keyVals </span><span class="cov8" title="1">{
+                s := v.(string)
+                if i, err := strconv.Atoi(s); err == nil </span><span class="cov8" title="1">{
+                        keyVals[k] = i
+                }</span> else<span class="cov8" title="1"> if f, err := strconv.ParseFloat(s, 64); err == nil </span><span class="cov8" title="1">{
+                        keyVals[k] = f
+                }</span> // else: No need to do anything
+        }
+
+        <span class="cov8" title="1">return keyVals, nil</span>
+}
+
+func strIfToStrStr(m map[string]interface{}, err error) (map[string]string, error) <span class="cov8" title="1">{
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov8" title="1">result := make(map[string]string, len(m))
+        for k, v := range m </span><span class="cov8" title="1">{
+                s, ok := v.(string)
+                if !ok </span><span class="cov0" title="0">{
+                        return nil, fmt.Errorf("%v is not a valid string", v)
+                }</span>
+                <span class="cov8" title="1">result[k] = s</span>
+        }
+
+        <span class="cov8" title="1">return result, nil</span>
+}
+
+func readEnumSpec(headers http.Header) (map[string][]string, error) <span class="cov8" title="1">{
+        enumSpecJson := headers.Get("X-QCache-enum-specs")
+        if enumSpecJson == "" </span><span class="cov8" title="1">{
+                return nil, nil
+        }</span>
+
+        <span class="cov8" title="1">result := map[string][]string{}
+        if err := json.Unmarshal([]byte(enumSpecJson), &amp;result); err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("could not decode JSON content in X-QCache-enum-specs: %s", err.Error())
+        }</span>
+
+        <span class="cov8" title="1">return result, nil</span>
+}
+
+func headersToCsvConfig(headers http.Header) ([]csv.ConfigFunc, error) <span class="cov8" title="1">{
+        typs, err := strIfToStrStr(headerToKeyValues(headers, "X-QCache-types"))
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov8" title="1">enumVals, err := readEnumSpec(headers)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov8" title="1">rowCountHint := 0
+        if rowCountHintStr := headers.Get("X-QCache-row-count-hint"); rowCountHintStr != "" </span><span class="cov0" title="0">{
+                rowCountHint, err = strconv.Atoi(rowCountHintStr)
+                if err != nil </span><span class="cov0" title="0">{
+                        return nil, err
+                }</span>
+        }
+
+        <span class="cov8" title="1">return []csv.ConfigFunc{csv.Types(typs), csv.EnumValues(enumVals), csv.EmptyNull(true), csv.RowCountHint(rowCountHint), csv.IgnoreEmptyLines(true)}, nil</span>
+}
+
+func headersToJsonConfig(headers http.Header) ([]newqf.ConfigFunc, error) <span class="cov8" title="1">{
+        enumVals, err := readEnumSpec(headers)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov8" title="1">return []newqf.ConfigFunc{newqf.Enums(enumVals)}, nil</span>
+}
+
+func firstErr(errs ...error) error <span class="cov8" title="1">{
+        for _, err := range errs </span><span class="cov8" title="1">{
+                if err != nil </span><span class="cov0" title="0">{
+                        return err
+                }</span>
+        }
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+func parseContentType(h string) (string, string) <span class="cov8" title="1">{
+        result := strings.Split(h, ";")
+        if len(result) == 1 </span><span class="cov8" title="1">{
+                return strings.TrimSpace(h), ""
+        }</span>
+
+        <span class="cov8" title="1">if len(result) &gt;= 2 </span><span class="cov8" title="1">{
+                contentType, charset := strings.TrimSpace(result[0]), ""
+                match := charsetRegex.FindStringSubmatch(result[1])
+                if len(match) &gt; 1 </span><span class="cov8" title="1">{
+                        charset = match[1]
+                }</span>
+                <span class="cov8" title="1">return contentType, charset</span>
+        }
+
+        <span class="cov0" title="0">return "", ""</span>
+}
+
+func (a *application) log(msg string, params ...interface{}) string <span class="cov8" title="1">{
+        result := fmt.Sprintf(msg, params...)
+        a.logger.Printf(result)
+        return result
+}</span>
+
+func (a *application) logError(source string, err error) <span class="cov8" title="1">{
+        if err != nil </span><span class="cov0" title="0">{
+                a.logger.Printf("Error %s: %v", source, err)
+        }</span>
+}
+
+func (a *application) badRequest(w http.ResponseWriter, msg string, params ...interface{}) <span class="cov8" title="1">{
+        http.Error(w, a.log(msg, params...), http.StatusBadRequest)
+}</span>
+
+func (a *application) newDataset(w http.ResponseWriter, r *http.Request) <span class="cov8" title="1">{
+        statsProbe := statistics.NewStoreProbe(r.Context())
+        defer r.Body.Close()
+        vars := mux.Vars(r)
+        key := vars["key"]
+
+        var frame qf.QFrame
+        contentType, charset := parseContentType(r.Header.Get("Content-Type"))
+        if charset != "" &amp;&amp; charset != "utf-8" </span><span class="cov8" title="1">{
+                a.badRequest(w, "Unsupported charset: %s", charset)
+                return
+        }</span>
+
+        <span class="cov8" title="1">switch contentType </span>{
+        case contentTypeCsv:<span class="cov8" title="1">
+                configFns, err := headersToCsvConfig(r.Header)
+                if err != nil </span><span class="cov0" title="0">{
+                        a.badRequest(w, err.Error())
+                        return
+                }</span>
+
+                <span class="cov8" title="1">frame = qf.ReadCSV(r.Body, configFns...)</span>
+        case contentTypeJson:<span class="cov8" title="1">
+                configFns, err := headersToJsonConfig(r.Header)
+                if err != nil </span><span class="cov0" title="0">{
+                        a.badRequest(w, err.Error())
+                        return
+                }</span>
+
+                <span class="cov8" title="1">frame = qf.ReadJSON(r.Body, configFns...)</span>
+        default:<span class="cov8" title="1">
+                a.badRequest(w, "Unknown content type: %s", contentType)
+                return</span>
+        }
+
+        <span class="cov8" title="1">if frame.Err != nil </span><span class="cov0" title="0">{
+                a.badRequest(w, "Could not decode data: %v", frame.Err)
+                return
+        }</span>
+
+        <span class="cov8" title="1">frame, _, err := addStandInColumns(frame, r.Header)
+        if err = firstErr(err, frame.Err); err != nil </span><span class="cov0" title="0">{
+                a.badRequest(w, err.Error())
+                return
+        }</span>
+
+        <span class="cov8" title="1">err = a.cache.Put(key, frame, frame.ByteSize())
+        a.logError("Put new dataset in cache", err)
+        w.WriteHeader(http.StatusCreated)
+        statsProbe.Success(frame.Len())</span>
+}
+
+func addStandInColumns(frame qf.QFrame, headers http.Header) (qf.QFrame, bool, error) <span class="cov8" title="1">{
+        standIns, err := headerToKeyValues(headers, "X-QCache-stand-in-columns")
+        if err != nil </span><span class="cov0" title="0">{
+                return frame, false, err
+        }</span>
+
+        <span class="cov8" title="1">columnAdded := false
+        for col, standIn := range standIns </span><span class="cov8" title="1">{
+                if !frame.Contains(col) </span><span class="cov8" title="1">{
+                        if s, ok := standIn.(string); ok </span><span class="cov8" title="1">{
+                                if qostrings.IsQuoted(s) </span><span class="cov8" title="1">{
+                                        // String constant
+                                        standIn = qostrings.TrimQuotes(s)
+                                }</span> else<span class="cov8" title="1"> {
+                                        // Column reference
+                                        standIn = types.ColumnName(s)
+                                }</span>
+                        }
+
+                        <span class="cov8" title="1">frame = frame.Eval(col, qf.Val(standIn))
+                        columnAdded = true</span>
+                }
+        }
+
+        <span class="cov8" title="1">return frame, columnAdded, nil</span>
+}
+
+func formatContentType(ct string) string <span class="cov8" title="1">{
+        return fmt.Sprintf("%s; charset=utf-8", ct)
+}</span>
+
+func (a *application) queryDatasetGet(w http.ResponseWriter, r *http.Request) <span class="cov8" title="1">{
+        // The query is located in the URL
+        a.queryDataset(w, r, func(r *http.Request) (string, error) </span><span class="cov8" title="1">{
+                err := r.ParseForm()
+                a.logError("Form parse query", err)
+                return r.Form.Get("q"), nil
+        }</span>)
+}
+
+func (a *application) queryDatasetPost(w http.ResponseWriter, r *http.Request) <span class="cov8" title="1">{
+        // The query is located in the body
+        a.queryDataset(w, r, func(r *http.Request) (string, error) </span><span class="cov8" title="1">{
+                defer r.Body.Close()
+                b, err := io.ReadAll(r.Body)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", err
+                }</span>
+                <span class="cov8" title="1">return string(b), nil</span>
+        })
+}
+
+func (a *application) queryDataset(w http.ResponseWriter, r *http.Request, qFn func(r *http.Request) (string, error)) <span class="cov8" title="1">{
+        statsProbe := statistics.NewQueryProbe(r.Context())
+        vars := mux.Vars(r)
+        key := vars["key"]
+        item, ok := a.cache.Get(key)
+        if !ok </span><span class="cov8" title="1">{
+                w.WriteHeader(http.StatusNotFound)
+                _, err := w.Write([]byte(fmt.Sprintf("Dataset '%s' not found", key)))
+                a.logError("Query dataset write not found", err)
+                statsProbe.Missing()
+                return
+        }</span>
+        <span class="cov8" title="1">frame := item.(qf.QFrame)
+        qstring, err := qFn(r)
+        if err != nil </span><span class="cov0" title="0">{
+                a.badRequest(w, "Error reading query: %s", err.Error())
+                return
+        }</span>
+
+        <span class="cov8" title="1">frame, columnAdded, err := addStandInColumns(frame, r.Header)
+        if err != nil </span><span class="cov0" title="0">{
+                a.badRequest(w, "Error adding standin columns: %s", err.Error())
+                return
+        }</span>
+
+        <span class="cov8" title="1">if columnAdded </span><span class="cov8" title="1">{
+                // Need to replace existing frame in cache since the new one contains
+                // additional columns.
+                err := a.cache.Put(key, frame, frame.ByteSize())
+                a.logError("Column added put dataset in cache", err)
+        }</span>
+
+        <span class="cov8" title="1">if qstring != "" </span><span class="cov8" title="1">{
+                result := query.Query(frame, qstring)
+                if result.Err != nil </span><span class="cov8" title="1">{
+                        a.badRequest(w, "Error executing query: %s", result.Err.Error())
+                        return
+                }</span>
+                <span class="cov8" title="1">frame = result.Qframe
+                w.Header().Set("X-QCache-unsliced-length", fmt.Sprintf("%d", result.UnslicedLen))</span>
+        }
+
+        // This is a bit simplistic since we assume that only one content type
+        // is listed and not a prioritized . Good enough for now.
+        <span class="cov8" title="1">accept := r.Header.Get("Accept")
+        w.Header().Set("Content-Type", formatContentType(accept))
+
+        switch accept </span>{
+        case contentTypeCsv:<span class="cov8" title="1">
+                err = frame.ToCSV(w)</span>
+        case contentTypeJson:<span class="cov8" title="1">
+                err = frame.ToJSON(w)</span>
+        default:<span class="cov0" title="0">
+                a.badRequest(w, "Unknown accept type: %s", accept)
+                return</span>
+        }
+
+        <span class="cov8" title="1">if err != nil </span><span class="cov0" title="0">{
+                // Panic for now, will be picked up by recover middleware
+                panic(fmt.Sprintf("Failed writing query response: %v", err))</span>
+        }
+
+        <span class="cov8" title="1">statsProbe.Success()</span>
+}
+
+func (a *application) statistics(w http.ResponseWriter, r *http.Request) <span class="cov8" title="1">{
+        accept := r.Header.Get("Accept")
+        if accept == "" || accept == "*/*" </span><span class="cov8" title="1">{
+                accept = contentTypeJson
+        }</span>
+
+        <span class="cov8" title="1">if accept != contentTypeJson </span><span class="cov0" title="0">{
+                a.badRequest(w, "Unknown accept type: %s, statistics only available in JSON format", accept)
+                return
+        }</span>
+
+        <span class="cov8" title="1">w.Header().Set("Content-Type", formatContentType(accept))
+        stats := a.stats.Stats()
+        enc := json.NewEncoder(w)
+        err := enc.Encode(stats)
+        a.logError("Encoding stats", err)</span>
+}
+
+func (a *application) status(w http.ResponseWriter, r *http.Request) <span class="cov8" title="1">{
+        _, err := w.Write([]byte("OK"))
+        a.logError("Write status", err)
+}</span>
+
+func attachProfiler(router *mux.Router) <span class="cov0" title="0">{
+        router.HandleFunc("/debug/pprof/", pprof.Index)
+        router.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+        router.HandleFunc("/debug/pprof/profile", pprof.Profile)
+        router.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+
+        router.Handle("/debug/pprof/goroutine", pprof.Handler("goroutine"))
+        router.Handle("/debug/pprof/heap", pprof.Handler("heap"))
+        router.Handle("/debug/pprof/threadcreate", pprof.Handler("threadcreate"))
+        router.Handle("/debug/pprof/block", pprof.Handler("block"))
+}</span>
+
+func Application(conf config.Config, logger qlog.Logger) (*mux.Router, error) <span class="cov8" title="1">{
+        c := cache.New(conf.Size, time.Duration(conf.Age)*time.Second)
+        s := statistics.New(c, conf.StatisticsBufferSize)
+        app := &amp;application{cache: c, stats: s, logger: logger}
+        r := mux.NewRouter()
+
+        middleWares := make([]middleware, 0)
+        middleWares = append(middleWares, withRecover(logger))
+        middleWares = append(middleWares, withStatistics(s))
+
+        if conf.RequestLog </span><span class="cov0" title="0">{
+                middleWares = append(middleWares, withRequestLog(app))
+        }</span>
+
+        <span class="cov8" title="1">if conf.BasicAuth != "" </span><span class="cov8" title="1">{
+                user, password, err := parseBasicAuth(conf.BasicAuth)
+                if err != nil </span><span class="cov0" title="0">{
+                        return nil, err
+                }</span>
+                <span class="cov8" title="1">middleWares = append(middleWares, withBasicAuth(app.logger, user, password))</span>
+        }
+
+        <span class="cov8" title="1">middleWares = append(middleWares, withLz4(app))
+
+        mw := chainMiddleware(middleWares...)
+
+        // Mount on both qcache and qocache for compatibility with qcache
+        for _, root := range []string{"/qcache", "/qocache"} </span><span class="cov8" title="1">{
+                r.HandleFunc(root+"/dataset/{key}", mw(app.newDataset)).Methods("POST")
+                r.HandleFunc(root+"/dataset/{key}/q", mw(app.queryDatasetPost)).Methods("POST")
+                r.HandleFunc(root+"/dataset/{key}", mw(app.queryDatasetGet)).Methods("GET")
+                r.HandleFunc(root+"/statistics", mw(app.statistics)).Methods("GET")
+                r.HandleFunc(root+"/status", mw(app.status)).Methods("GET")
+        }</span>
+
+        <span class="cov8" title="1">if conf.HttpPprof </span><span class="cov0" title="0">{
+                attachProfiler(r)
+        }</span>
+
+        <span class="cov8" title="1">return r, nil</span>
+}
+
+func parseBasicAuth(auth string) (string, string, error) <span class="cov8" title="1">{
+        parts := strings.Split(auth, ":")
+        if len(parts) != 2 </span><span class="cov0" title="0">{
+                return "", "", fmt.Errorf("invalid basic auth string, expected &lt;username&gt;:&lt;password&gt;, was: %s", auth)
+        }</span>
+
+        <span class="cov8" title="1">username := parts[0]
+        password := parts[1]
+        if len(username) &lt; 1 </span><span class="cov0" title="0">{
+                return "", "", fmt.Errorf("invalid basic auth string, username must not be empty")
+        }</span>
+
+        <span class="cov8" title="1">if len(password) &lt; 1 </span><span class="cov0" title="0">{
+                return "", "", fmt.Errorf("invalid basic auth string, password must not be empty")
+        }</span>
+
+        <span class="cov8" title="1">return username, password, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file5" style="display: none">package http
+
+import (
+        "github.com/gorilla/mux"
+        "github.com/tobgu/qocache/config"
+        "github.com/tobgu/qocache/qlog"
+        "net/http"
+)
+
+func status(logger qlog.Logger) http.HandlerFunc <span class="cov0" title="0">{
+        return func(w http.ResponseWriter, r *http.Request) </span><span class="cov0" title="0">{
+                _, err := w.Write([]byte("OK"))
+                if err != nil </span><span class="cov0" title="0">{
+                        logger.Printf("Error: write /status: %v", err)
+                }</span>
+        }
+}
+
+func StartHTTPStatusEndpoint(c config.Config, logger qlog.Logger) <span class="cov0" title="0">{
+        r := mux.NewRouter()
+        r.HandleFunc("/status", status(logger)).Methods("GET")
+        srv := newHTTPServer(c, c.HTTPStatusPort, r)
+        go func() </span><span class="cov0" title="0">{
+                logger.Printf("Starting HTTP status endpoint")
+                if err := srv.ListenAndServe(); err != nil </span><span class="cov0" title="0">{
+                        logger.Printf("Error starting HTTP status endpoint: %v", err)
+                }</span>
+        }()
+}
+</pre>
+		
+		<pre class="file" id="file6" style="display: none">package http
+
+import (
+        "net/http"
+        "time"
+)
+
+type statusRecorder struct {
+        http.ResponseWriter
+        code int
+}
+
+func (r *statusRecorder) WriteHeader(statusCode int) <span class="cov0" title="0">{
+        r.code = statusCode
+        r.ResponseWriter.WriteHeader(statusCode)
+}</span>
+
+func withRequestLog(app *application) middleware <span class="cov0" title="0">{
+        return func(next http.HandlerFunc) http.HandlerFunc </span><span class="cov0" title="0">{
+                return func(w http.ResponseWriter, r *http.Request) </span><span class="cov0" title="0">{
+                        start := time.Now()
+                        recorder := &amp;statusRecorder{ResponseWriter: w, code: http.StatusOK}
+                        next.ServeHTTP(recorder, r)
+                        app.logger.Printf("%s %s %d %d ms %s %s", r.Method, r.URL.Path, recorder.code, time.Since(start)/time.Millisecond, r.Host, r.RemoteAddr)
+                }</span>
+        }
+}
+</pre>
+		
+		<pre class="file" id="file7" style="display: none">package http
+
+import (
+        "net/http"
+)
+
+// Inspired by simple middleware here: https://gist.github.com/gbbr/85448fc35bf1a008363a4f5da469fa4d
+
+type middleware func(http.HandlerFunc) http.HandlerFunc
+
+func chainMiddleware(mw ...middleware) middleware <span class="cov8" title="1">{
+        return func(final http.HandlerFunc) http.HandlerFunc </span><span class="cov8" title="1">{
+                return func(w http.ResponseWriter, r *http.Request) </span><span class="cov8" title="1">{
+                        last := final
+                        for i := len(mw) - 1; i &gt;= 0; i-- </span><span class="cov8" title="1">{
+                                last = mw[i](last)
+                        }</span>
+                        <span class="cov8" title="1">last(w, r)</span>
+                }
+        }
+}
+</pre>
+		
+		<pre class="file" id="file8" style="display: none">package http
+
+import (
+        "fmt"
+        "github.com/tobgu/qocache/qlog"
+        "hash/fnv"
+        "net/http"
+        "runtime/debug"
+)
+
+func hash(s string) uint64 <span class="cov0" title="0">{
+        h := fnv.New64()
+        _, _ = h.Write([]byte(s))
+        return h.Sum64()
+}</span>
+
+func withRecover(logger qlog.Logger) middleware <span class="cov8" title="1">{
+        return func(next http.HandlerFunc) http.HandlerFunc </span><span class="cov8" title="1">{
+                return func(w http.ResponseWriter, r *http.Request) </span><span class="cov8" title="1">{
+                        defer func() </span><span class="cov8" title="1">{
+                                err := recover()
+                                if err != nil </span><span class="cov0" title="0">{
+                                        stackString := string(debug.Stack())
+                                        stackHash := hash(stackString)
+                                        logger.Printf("Panic while executing %s %s: %v (code %d)\n%s", r.Method, r.URL.Path, err, stackHash, stackString)
+                                        http.Error(w, fmt.Sprintf("Internal server error %d", stackHash), http.StatusInternalServerError)
+                                }</span>
+                        }()
+
+                        <span class="cov8" title="1">next.ServeHTTP(w, r)</span>
+                }
+        }
+}
+</pre>
+		
+		<pre class="file" id="file9" style="display: none">package http
+
+import (
+        "crypto/tls"
+        "crypto/x509"
+        "fmt"
+        "github.com/tobgu/qocache/config"
+        "github.com/tobgu/qocache/qlog"
+        "net/http"
+        "os"
+        "time"
+)
+
+type Server struct {
+        http.Server
+        c config.Config
+}
+
+func (s *Server) ListAndServeAsConfigured() error <span class="cov8" title="1">{
+        if s.TLSConfig != nil </span><span class="cov8" title="1">{
+                return s.ListenAndServeTLS(s.c.CertFile, s.c.KeyFile)
+        }</span>
+        <span class="cov0" title="0">return s.ListenAndServe()</span>
+}
+
+func newHTTPServer(c config.Config, port int, handler http.Handler) http.Server <span class="cov8" title="1">{
+        return http.Server{
+                Addr:              fmt.Sprintf(":%d", port),
+                ReadHeaderTimeout: time.Duration(c.ReadHeaderTimeout) * time.Second,
+                ReadTimeout:       time.Duration(c.ReadTimeout) * time.Second,
+                WriteTimeout:      time.Duration(c.WriteTimeout) * time.Second,
+                Handler:           handler}
+}</span>
+
+func NewServer(c config.Config, logger qlog.Logger) (*Server, error) <span class="cov8" title="1">{
+        app, err := Application(c, logger)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, err
+        }</span>
+
+        <span class="cov8" title="1">srv := &amp;Server{Server: newHTTPServer(c, c.Port, app), c: c}
+        if c.CertFile != "" </span><span class="cov8" title="1">{
+                srv.TLSConfig, err = newTLSConfig(c, logger)
+                if err != nil </span><span class="cov0" title="0">{
+                        return nil, err
+                }</span>
+                <span class="cov8" title="1">srv.TLSNextProto = make(map[string]func(*http.Server, *tls.Conn, http.Handler))</span>
+        }
+
+        <span class="cov8" title="1">return srv, nil</span>
+}
+
+func newTLSConfig(c config.Config, logger qlog.Logger) (*tls.Config, error) <span class="cov8" title="1">{
+        logger.Printf("Using server side TLS")
+        cfg := &amp;tls.Config{
+                MinVersion:       tls.VersionTLS12,
+                CurvePreferences: []tls.CurveID{tls.CurveP521, tls.CurveP384, tls.CurveP256},
+                CipherSuites: []uint16{
+                        tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+                        tls.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
+                        tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+                        tls.TLS_RSA_WITH_AES_256_CBC_SHA,
+                },
+        }
+
+        if c.CAFile != "" </span><span class="cov8" title="1">{
+                logger.Printf("Verifying client certificates")
+                clientCACert, err := os.ReadFile(c.CAFile)
+                if err != nil </span><span class="cov0" title="0">{
+                        return nil, fmt.Errorf("unable to open CA cert: %v", err)
+                }</span>
+
+                <span class="cov8" title="1">clientCertPool := x509.NewCertPool()
+                clientCertPool.AppendCertsFromPEM(clientCACert)
+
+                cfg.ClientAuth = tls.RequireAndVerifyClientCert
+                cfg.ClientCAs = clientCertPool</span>
+        }
+
+        <span class="cov8" title="1">return cfg, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file10" style="display: none">package http
+
+import (
+        "github.com/tobgu/qocache/statistics"
+        "net/http"
+)
+
+func withStatistics(stats *statistics.Statistics) middleware <span class="cov8" title="1">{
+        return func(next http.HandlerFunc) http.HandlerFunc </span><span class="cov8" title="1">{
+                return func(w http.ResponseWriter, r *http.Request) </span><span class="cov8" title="1">{
+                        ctx := stats.Init(r.Context())
+                        next.ServeHTTP(w, r.WithContext(ctx))
+                        stats.Register(ctx)
+                }</span>
+        }
+}
+</pre>
+		
+		<pre class="file" id="file11" style="display: none">package qlog
+
+import (
+        "io"
+        "log"
+        "os"
+)
+
+type Logger interface {
+        Printf(fmt string, args ...interface{})
+}
+
+func NewStdLogger(useSysLog bool, logDestination string) *log.Logger <span class="cov8" title="1">{
+        if useSysLog </span><span class="cov0" title="0">{
+                logDestination = "syslog"
+        }</span>
+
+        <span class="cov8" title="1">flag := log.LstdFlags
+        var dest io.Writer = os.Stderr
+        if logDestination == "syslog" </span><span class="cov0" title="0">{
+                if w, err := getSyslog(); err == nil </span><span class="cov0" title="0">{
+                        log.Println("Logging to syslog, no more lines will appear on stderr after this line")
+                        dest = w
+                        flag = 0
+                }</span> else<span class="cov0" title="0"> {
+                        log.Printf("Erron setting up syslog: %v, will log to stderr", err)
+                }</span>
+        } else<span class="cov8" title="1"> if logDestination == "stdout" </span><span class="cov0" title="0">{
+                log.Println("Logging to stdout")
+                dest = os.Stdout
+        }</span> else<span class="cov8" title="1"> {
+                log.Println("Logging to stderr")
+        }</span>
+
+        <span class="cov8" title="1">return log.New(dest, "", flag)</span>
+}
+</pre>
+		
+		<pre class="file" id="file12" style="display: none">//go:build linux || darwin || dragonfly || freebsd || netbsd || openbsd || solaris
+// +build linux darwin dragonfly freebsd netbsd openbsd solaris
+
+package qlog
+
+import (
+        "io"
+        "log/syslog"
+)
+
+func getSyslog() (io.Writer, error) <span class="cov0" title="0">{
+        return syslog.New(syslog.LOG_NOTICE, "qocache")
+}</span>
+</pre>
+		
+		<pre class="file" id="file13" style="display: none">package query
+
+import (
+        "encoding/json"
+        "fmt"
+        qf "github.com/tobgu/qframe"
+        "github.com/tobgu/qframe/config/groupby"
+        "github.com/tobgu/qframe/filter"
+        "github.com/tobgu/qframe/types"
+        qostrings "github.com/tobgu/qocache/strings"
+        "strings"
+)
+
+type query struct {
+        Select   interface{} `json:"select,omitempty"`
+        Where    interface{} `json:"where,omitempty"`
+        OrderBy  []string    `json:"order_by,omitempty"`
+        GroupBy  []string    `json:"group_by,omitempty"`
+        Distinct []string    `json:"distinct,omitempty"`
+        Offset   int         `json:"offset,omitempty"`
+        Limit    int         `json:"limit,omitempty"`
+        From     *query      `json:"from,omitempty"`
+}
+
+type QueryResult struct {
+        Qframe      qf.QFrame
+        Err         error
+        UnslicedLen int
+}
+
+func unMarshalFilterClauses(input []interface{}) ([]qf.FilterClause, error) <span class="cov8" title="1">{
+        result := make([]qf.FilterClause, 0, len(input))
+        for _, x := range input </span><span class="cov8" title="1">{
+                c, err := unMarshalFilterClause(x)
+                if err != nil </span><span class="cov0" title="0">{
+                        return nil, err
+                }</span>
+                <span class="cov8" title="1">result = append(result, c)</span>
+        }
+
+        <span class="cov8" title="1">return result, nil</span>
+}
+
+func unMarshalFilterClause(input interface{}) (qf.FilterClause, error) <span class="cov8" title="1">{
+        var c qf.FilterClause = qf.Null()
+        if input == nil </span><span class="cov8" title="1">{
+                return c, c.Err()
+        }</span>
+
+        <span class="cov8" title="1">clause, ok := input.([]interface{})
+        if !ok </span><span class="cov0" title="0">{
+                return c, fmt.Errorf("malformed filter clause, expected list of clauses, was: %v", input)
+        }</span>
+
+        <span class="cov8" title="1">if len(clause) &lt; 2 </span><span class="cov0" title="0">{
+                return c, fmt.Errorf("malformed filter clause, too short: %v", clause)
+        }</span>
+
+        <span class="cov8" title="1">operator, ok := clause[0].(string)
+        if !ok </span><span class="cov0" title="0">{
+                return c, fmt.Errorf("malformed filter clause, expected operator string, was: %v", clause[0])
+        }</span>
+
+        <span class="cov8" title="1">switch operator </span>{
+        case "&amp;":<span class="cov8" title="1">
+                subClauses, err := unMarshalFilterClauses(clause[1:])
+                if err != nil </span><span class="cov0" title="0">{
+                        return c, err
+                }</span>
+                <span class="cov8" title="1">c = qf.And(subClauses...)</span>
+        case "|":<span class="cov8" title="1">
+                subClauses, err := unMarshalFilterClauses(clause[1:])
+                if err != nil </span><span class="cov0" title="0">{
+                        return c, err
+                }</span>
+                <span class="cov8" title="1">c = qf.Or(subClauses...)</span>
+        case "!":<span class="cov8" title="1">
+                if len(clause) != 2 </span><span class="cov0" title="0">{
+                        return c, fmt.Errorf(`invalid 'not' filter clause length, expected ["!", [...]], was: %v`, clause)
+                }</span>
+
+                <span class="cov8" title="1">subClause, err := unMarshalFilterClause(clause[1])
+                if err != nil </span><span class="cov0" title="0">{
+                        return c, err
+                }</span>
+                <span class="cov8" title="1">c = qf.Not(subClause)</span>
+        default:<span class="cov8" title="1"> // Comparisons: &lt;, &gt;, =, ...
+                if len(clause) != 3 &amp;&amp; len(clause) != 2 </span><span class="cov0" title="0">{
+                        return c, fmt.Errorf("invalid filter clause length, expected [operator, column, value] or [operator, column], was: %v", clause)
+                }</span>
+
+                <span class="cov8" title="1">colName, ok := clause[1].(string)
+                if !ok </span><span class="cov0" title="0">{
+                        return c, fmt.Errorf("invalid column name, expected string, was: %v", clause[1])
+                }</span>
+
+                <span class="cov8" title="1">var arg interface{} = nil
+
+                if len(clause) == 3 </span><span class="cov8" title="1">{
+                        arg = clause[2]
+                        if s, ok := arg.(string); ok </span><span class="cov8" title="1">{
+                                // Quoted strings are string constants, other strings are column names
+                                if qostrings.IsQuoted(s) </span><span class="cov8" title="1">{
+                                        arg = qostrings.TrimQuotes(s)
+                                }</span> else<span class="cov8" title="1"> {
+                                        arg = types.ColumnName(s)
+                                }</span>
+                        }
+                }
+
+                <span class="cov8" title="1">if operator == "==" </span><span class="cov8" title="1">{
+                        // For compatibility with QCache
+                        operator = "="
+                }</span>
+
+                <span class="cov8" title="1">c = qf.Filter(filter.Filter{Comparator: operator, Column: colName, Arg: arg})</span>
+        }
+
+        <span class="cov8" title="1">return c, c.Err()</span>
+}
+
+type selectClause struct {
+        columns []string
+        aliases []alias
+        aggregations
+}
+
+func (c selectClause) doSelect(f qf.QFrame) qf.QFrame <span class="cov8" title="1">{
+        for _, a := range c.aliases </span><span class="cov8" title="1">{
+                f = a.execute(f)
+        }</span>
+
+        <span class="cov8" title="1">if len(c.columns) &gt; 0 </span><span class="cov8" title="1">{
+                return f.Select(c.columns...)
+        }</span>
+
+        <span class="cov8" title="1">return f</span>
+}
+
+type alias struct {
+        dstCol string
+        expr   qf.Expression
+}
+
+func (a alias) execute(f qf.QFrame) qf.QFrame <span class="cov8" title="1">{
+        return f.Eval(a.dstCol, a.expr)
+}</span>
+
+func (a alias) column() string <span class="cov8" title="1">{
+        return a.dstCol
+}</span>
+
+type aggregations []qf.Aggregation
+
+func (as aggregations) Execute(grouper qf.Grouper) qf.QFrame <span class="cov8" title="1">{
+        return grouper.Aggregate(as...)
+}</span>
+
+func unMarshalSelectClause(input interface{}) (selectClause, error) <span class="cov8" title="1">{
+        emptySelect := selectClause{}
+        if input == nil </span><span class="cov8" title="1">{
+                return emptySelect, nil
+        }</span>
+
+        <span class="cov8" title="1">inputSlice, ok := input.([]interface{})
+        if !ok </span><span class="cov0" title="0">{
+                return emptySelect, fmt.Errorf("malformed select, must be a list, was: %v", inputSlice)
+        }</span>
+
+        <span class="cov8" title="1">columns := make([]string, 0, len(inputSlice))
+        aggregations := make(aggregations, 0)
+        aliases := make([]alias, 0)
+        for _, part := range inputSlice </span><span class="cov8" title="1">{
+                switch p := part.(type) </span>{
+                case []interface{}:<span class="cov8" title="1">
+                        if len(p) &lt; 2 </span><span class="cov0" title="0">{
+                                return emptySelect, fmt.Errorf("malformed expression in select, too short: %v", p)
+                        }</span>
+
+                        <span class="cov8" title="1">op, ok := p[0].(string)
+                        if !ok </span><span class="cov0" title="0">{
+                                return emptySelect, fmt.Errorf("malformed expression in select, expected a string in first position: %v", p)
+                        }</span>
+
+                        <span class="cov8" title="1">if op == "=" </span><span class="cov8" title="1">{
+                                // alias expression
+                                a, err := createAlias(p[1:])
+                                if err != nil </span><span class="cov0" title="0">{
+                                        return emptySelect, err
+                                }</span>
+                                <span class="cov8" title="1">aliases = append(aliases, a)
+                                columns = append(columns, a.column())</span>
+                        } else<span class="cov8" title="1"> {
+                                // Assume aggregation expression
+                                a, err := createAggregation(p)
+                                if err != nil </span><span class="cov0" title="0">{
+                                        return emptySelect, err
+                                }</span>
+                                <span class="cov8" title="1">aggregations = append(aggregations, a)
+                                columns = append(columns, a.Column)</span>
+                        }
+                case string:<span class="cov8" title="1">
+                        columns = append(columns, p)</span>
+                default:<span class="cov0" title="0">
+                        return selectClause{}, fmt.Errorf("unknown expression in select: %v", p)</span>
+                }
+        }
+
+        <span class="cov8" title="1">return selectClause{columns: columns, aggregations: aggregations, aliases: aliases}, nil</span>
+}
+
+// Takes an alias expression as parsed from JSON and transforms it into a data
+// structure that can be interpreted as a QFrame expression. This mainly consists
+// of deciding which strings that represent columns and which that represent string
+// constants.
+func prepareAlias(a *interface{}) <span class="cov8" title="1">{
+        switch t := (*a).(type) </span>{
+        case []interface{}:<span class="cov8" title="1">
+                for i := range t </span><span class="cov8" title="1">{
+                        if i &gt; 0 </span><span class="cov8" title="1">{
+                                // Let the first element remain as is since it is the operator
+                                prepareAlias(&amp;t[i])
+                        }</span>
+                }
+        case string:<span class="cov8" title="1">
+                if qostrings.IsQuoted(t) </span><span class="cov0" title="0">{
+                        // String constant
+                        s := qostrings.TrimQuotes(t)
+                        *a = s
+                }</span> else<span class="cov8" title="1"> {
+                        *a = types.ColumnName(t)
+                }</span>
+        default:<span class="cov8" title="1"></span>
+                // No need to do anything here
+        }
+}
+
+func createAlias(aliasExpr []interface{}) (alias, error) <span class="cov8" title="1">{
+        if len(aliasExpr) != 2 </span><span class="cov0" title="0">{
+                return alias{}, fmt.Errorf("invalid alias argument length, expected destination column and src expression, was: %v", aliasExpr)
+        }</span>
+
+        <span class="cov8" title="1">dstCol, ok := aliasExpr[0].(string)
+        if !ok </span><span class="cov0" title="0">{
+                return alias{}, fmt.Errorf("invalid alias destination column, was: %v", aliasExpr[0])
+        }</span>
+
+        <span class="cov8" title="1">prepareAlias(&amp;aliasExpr[1])
+        expr := qf.Val(aliasExpr[1])
+        return alias{dstCol: dstCol, expr: expr}, expr.Err()</span>
+}
+
+func createAggregation(expr []interface{}) (qf.Aggregation, error) <span class="cov8" title="1">{
+        noAgg := qf.Aggregation{}
+        if len(expr) != 2 </span><span class="cov0" title="0">{
+                return noAgg, fmt.Errorf("invalid aggregation expression, expected length 2, was: %v", expr)
+        }</span>
+
+        <span class="cov8" title="1">aggFn, ok := expr[0].(string)
+        if !ok </span><span class="cov0" title="0">{
+                return noAgg, fmt.Errorf("aggregation function name must be a string, was: %v", expr[0])
+        }</span>
+
+        <span class="cov8" title="1">aggCol, ok := expr[1].(string)
+        if !ok </span><span class="cov0" title="0">{
+                return noAgg, fmt.Errorf("aggregation column name must be a string, was: %v", expr[1])
+        }</span>
+
+        <span class="cov8" title="1">return qf.Aggregation{Fn: aggFn, Column: aggCol}, nil</span>
+}
+
+func unMarshalOrderByClause(input []string) []qf.Order <span class="cov8" title="1">{
+        result := make([]qf.Order, len(input))
+        for i, s := range input </span><span class="cov8" title="1">{
+                if strings.HasPrefix(s, "-") </span><span class="cov8" title="1">{
+                        result[i] = qf.Order{Column: s[1:], Reverse: true, NullLast: true}
+                }</span> else<span class="cov8" title="1"> {
+                        result[i] = qf.Order{Column: s, Reverse: false, NullLast: true}
+                }</span>
+        }
+
+        <span class="cov8" title="1">return result</span>
+}
+
+func newQuery(qString string) (query, error) <span class="cov8" title="1">{
+        q := query{}
+        err := json.Unmarshal([]byte(qString), &amp;q)
+        return q, err
+}</span>
+
+func Query(f qf.QFrame, qString string) QueryResult <span class="cov8" title="1">{
+        q, err := newQuery(qString)
+        if err != nil </span><span class="cov0" title="0">{
+                return QueryResult{Err: err}
+        }</span>
+
+        <span class="cov8" title="1">return q.query(f)</span>
+}
+
+func intMin(x, y int) int <span class="cov8" title="1">{
+        if x &lt; y </span><span class="cov8" title="1">{
+                return x
+        }</span>
+
+        <span class="cov8" title="1">return y</span>
+}
+
+func (q query) slice(f qf.QFrame) qf.QFrame <span class="cov8" title="1">{
+        if q.Offset &lt; 0 </span><span class="cov8" title="1">{
+                f.Err = fmt.Errorf("offset must not be negative, was: %d", q.Offset)
+                return f
+        }</span>
+
+        <span class="cov8" title="1">if q.Limit &lt; 0 </span><span class="cov8" title="1">{
+                f.Err = fmt.Errorf("limit must not be negative, was: %d", q.Limit)
+                return f
+        }</span>
+
+        <span class="cov8" title="1">offset := q.Offset
+        if offset &gt; f.Len() </span><span class="cov8" title="1">{
+                offset = f.Len()
+        }</span>
+
+        <span class="cov8" title="1">stop := f.Len()
+        if q.Limit &gt; 0 </span><span class="cov8" title="1">{
+                stop = intMin(offset+q.Limit, f.Len())
+        }</span>
+
+        <span class="cov8" title="1">return f.Slice(offset, stop)</span>
+}
+
+func (q query) query(f qf.QFrame) QueryResult <span class="cov8" title="1">{
+        var err error
+        if q.From != nil </span><span class="cov8" title="1">{
+                result := q.From.query(f)
+                if result.Err != nil </span><span class="cov0" title="0">{
+                        return result
+                }</span>
+                <span class="cov8" title="1">f = result.Qframe</span>
+        }
+
+        <span class="cov8" title="1">if len(q.GroupBy) &gt; 0 &amp;&amp; len(q.Distinct) &gt; 0 </span><span class="cov0" title="0">{
+                // Don'ẗ really know what this combination would mean at the moment
+                // therefor it is currently banned.
+                // If a good use case comes up this may be reconsidered.
+                return QueryResult{Err: fmt.Errorf("cannot combine group by and distinct in the same query")}
+        }</span>
+
+        <span class="cov8" title="1">filterClause, err := unMarshalFilterClause(q.Where)
+        if err != nil </span><span class="cov0" title="0">{
+                return QueryResult{Err: err}
+        }</span>
+
+        <span class="cov8" title="1">selectClause, err := unMarshalSelectClause(q.Select)
+        if err != nil </span><span class="cov0" title="0">{
+                return QueryResult{Err: err}
+        }</span>
+
+        <span class="cov8" title="1">newF := f.Filter(filterClause)
+        if len(q.GroupBy) &gt; 0 || len(selectClause.aggregations) &gt; 0 </span><span class="cov8" title="1">{
+                grouper := newF.GroupBy(groupby.Columns(q.GroupBy...))
+                newF = selectClause.aggregations.Execute(grouper)
+        }</span>
+
+        <span class="cov8" title="1">if q.Distinct != nil </span><span class="cov8" title="1">{
+                newF = newF.Distinct(groupby.Columns(q.Distinct...))
+        }</span>
+
+        <span class="cov8" title="1">newF = newF.Sort(unMarshalOrderByClause(q.OrderBy)...)
+        newF = selectClause.doSelect(newF)
+        unslicedLen := newF.Len()
+        newF = q.slice(newF)
+        return QueryResult{Qframe: newF, UnslicedLen: unslicedLen, Err: newF.Err}</span>
+}
+</pre>
+		
+		<pre class="file" id="file14" style="display: none">package statistics
+
+import (
+        "context"
+        "github.com/tobgu/qocache/cache"
+        "runtime"
+        "sync"
+        "time"
+)
+
+// statCtxKey is a convenience type for context access
+type statCtxKey string
+
+const statCtxKeyStats statCtxKey = "stats"
+
+// Statistics is a global statistics collection object. Currently protected by a single
+// mutex. Shard mutex if this ever becomes a point of contention.
+type Statistics struct {
+        cache      *cache.LruCache
+        bufferSize int
+        lock       *sync.Mutex
+        data       StatisticsData
+        dataSince  time.Time
+}
+
+type probe interface {
+        register(statistics *Statistics, totalDuration float64)
+}
+
+// probeProxy is a helper type to be able to store probes in a context further down the call stack
+type probeProxy struct {
+        creationTime time.Time
+        probe        probe
+        stats        *Statistics
+}
+
+func (pb *probeProxy) register() <span class="cov8" title="1">{
+        if pb.probe != nil </span><span class="cov8" title="1">{
+                pb.probe.register(pb.stats, time.Since(pb.creationTime).Seconds())
+        }</span>
+}
+
+// QueryProbe is used to collect statistics related to querying datasets
+type QueryProbe struct {
+        startTime time.Time
+        stopTime  time.Time
+        isHit     bool
+}
+
+func (sp *QueryProbe) Success() <span class="cov8" title="1">{
+        sp.isHit = true
+        sp.stopTime = time.Now()
+}</span>
+
+func (sp *QueryProbe) Missing() <span class="cov8" title="1">{
+        sp.isHit = false
+}</span>
+
+func (sp *QueryProbe) register(stats *Statistics, totalDuration float64) <span class="cov8" title="1">{
+        stats.lock.Lock()
+        if sp.isHit </span><span class="cov8" title="1">{
+                stats.data.HitCount++
+                if stats.sizeOkF(stats.data.QueryDurations) </span><span class="cov8" title="1">{
+                        stats.data.QueryDurations = append(stats.data.QueryDurations, sp.stopTime.Sub(sp.startTime).Seconds())
+                        stats.data.TotalQueryDurations = append(stats.data.TotalQueryDurations, totalDuration)
+                }</span>
+        } else<span class="cov8" title="1"> {
+                stats.data.MissCount++
+        }</span>
+        <span class="cov8" title="1">stats.lock.Unlock()</span>
+}
+
+func NewQueryProbe(ctx context.Context) *QueryProbe <span class="cov8" title="1">{
+        p := &amp;QueryProbe{startTime: time.Now()}
+        ctx.Value(statCtxKeyStats).(*probeProxy).probe = p
+        return p
+}</span>
+
+// StoreProbe is used to collect statistics related to storing datasets
+type StoreProbe struct {
+        startTime time.Time
+        stopTime  time.Time
+        rowCount  int
+        success   bool
+}
+
+func (sp *StoreProbe) Success(rowCount int) <span class="cov8" title="1">{
+        sp.success = true
+        sp.stopTime = time.Now()
+        sp.rowCount = rowCount
+}</span>
+
+func (sp *StoreProbe) register(stats *Statistics, totalDuration float64) <span class="cov8" title="1">{
+        if sp.success </span><span class="cov8" title="1">{
+                stats.lock.Lock()
+                stats.data.StoreCount++
+                if stats.sizeOkF(stats.data.StoreDurations) </span><span class="cov8" title="1">{
+                        stats.data.StoreDurations = append(stats.data.StoreDurations, sp.stopTime.Sub(sp.startTime).Seconds())
+                        stats.data.TotalStoreDurations = append(stats.data.TotalStoreDurations, totalDuration)
+                        stats.data.StoreRowCounts = append(stats.data.StoreRowCounts, sp.rowCount)
+                }</span>
+                <span class="cov8" title="1">stats.lock.Unlock()</span>
+        }
+}
+
+func NewStoreProbe(ctx context.Context) *StoreProbe <span class="cov8" title="1">{
+        p := &amp;StoreProbe{startTime: time.Now()}
+        ctx.Value(statCtxKeyStats).(*probeProxy).probe = p
+        return p
+}</span>
+
+func New(cache *cache.LruCache, bufferSize int) *Statistics <span class="cov8" title="1">{
+        return &amp;Statistics{
+                lock:       &amp;sync.Mutex{},
+                data:       newStatisticsData(bufferSize),
+                dataSince:  time.Now(),
+                bufferSize: bufferSize,
+                cache:      cache,
+        }
+}</span>
+func newStatisticsData(bufferSize int) StatisticsData <span class="cov8" title="1">{
+        return StatisticsData{
+                StoreDurations:         make([]float64, 0, bufferSize),
+                StoreRowCounts:         make([]int, 0, bufferSize),
+                QueryDurations:         make([]float64, 0, bufferSize),
+                DurationsUntilEviction: make([]float64, 0, bufferSize),
+                TotalQueryDurations:    make([]float64, 0, bufferSize),
+                TotalStoreDurations:    make([]float64, 0, bufferSize),
+        }
+}</span>
+
+func (s *Statistics) sizeOkF(x []float64) bool <span class="cov8" title="1">{
+        return len(x) &lt; s.bufferSize
+}</span>
+
+func (s *Statistics) Init(ctx context.Context) context.Context <span class="cov8" title="1">{
+        return context.WithValue(ctx, statCtxKeyStats, &amp;probeProxy{creationTime: time.Now(), stats: s})
+}</span>
+
+func (s *Statistics) Register(ctx context.Context) <span class="cov8" title="1">{
+        box := ctx.Value(statCtxKeyStats).(*probeProxy)
+        box.register()
+}</span>
+
+// Memstats is basically a subset of runtime.GoMemStats
+type GoMemStats struct {
+        NumGC           uint32
+        NumForcedGC     uint32
+        PauseTotalNs    uint64
+        HeapObjects     uint64
+        HeapAlloc       uint64
+        HeapSys         uint64
+        HeapReleased    uint64
+        HeapSizeCurrent uint64 // HeapSys - HeapReleased
+        Mallocs         uint64
+        Frees           uint64
+}
+
+type StatisticsData struct {
+        DatasetCount           int        `json:"dataset_count"`
+        CacheSize              int        `json:"cache_size"`
+        HitCount               int        `json:"hit_count"`
+        MissCount              int        `json:"miss_count"`
+        SizeEvictCount         int        `json:"size_evict_count"`
+        AgeEvictCount          int        `json:"age_evict_count"`
+        ReplaceCount           int        `json:"replace_count"`
+        StoreCount             int        `json:"store_count"`
+        StatisticsDuration     float64    `json:"statistics_duration"`
+        StatisticsBufferSize   int        `json:"statistics_buffer_size"`
+        StoreDurations         []float64  `json:"store_durations,omitempty"`
+        StoreRowCounts         []int      `json:"store_row_counts,omitempty"`
+        QueryDurations         []float64  `json:"query_durations,omitempty"`
+        DurationsUntilEviction []float64  `json:"durations_until_eviction,omitempty"`
+        GoMemStats             GoMemStats `json:"go_mem_stats"`
+
+        // JSON names differ for compatibility with QCache metric names
+        TotalQueryDurations []float64 `json:"query_request_durations"`
+        TotalStoreDurations []float64 `json:"store_request_durations"`
+}
+
+func durationsToSeconds(d []time.Duration) []float64 <span class="cov8" title="1">{
+        result := make([]float64, len(d))
+        for i := range result </span><span class="cov0" title="0">{
+                result[i] = d[i].Seconds()
+        }</span>
+        <span class="cov8" title="1">return result</span>
+}
+
+func (s *Statistics) Stats() StatisticsData <span class="cov8" title="1">{
+        memStats := getMemstats()
+        newStatData := newStatisticsData(s.bufferSize)
+        s.lock.Lock()
+        defer s.lock.Unlock()
+
+        now := time.Now()
+        cs := s.cache.Stats()
+        stats := s.data
+        stats.DatasetCount = cs.ItemCount
+        stats.CacheSize = cs.ByteSize
+        stats.SizeEvictCount = cs.SizeEvictCount
+        stats.AgeEvictCount = cs.AgeEvictCount
+        stats.ReplaceCount = cs.ReplaceCount
+        stats.DurationsUntilEviction = durationsToSeconds(cs.TimeToEviction)
+        stats.StatisticsDuration = now.Sub(s.dataSince).Seconds()
+        stats.StatisticsBufferSize = s.bufferSize
+        stats.GoMemStats = memStats
+        s.data = newStatData
+        s.dataSince = now
+
+        return stats
+}</span>
+
+func getMemstats() GoMemStats <span class="cov8" title="1">{
+        var m runtime.MemStats
+        runtime.ReadMemStats(&amp;m)
+        return GoMemStats{
+                NumGC:           m.NumGC,
+                NumForcedGC:     m.NumForcedGC,
+                PauseTotalNs:    m.PauseTotalNs,
+                HeapObjects:     m.HeapObjects,
+                HeapAlloc:       m.HeapAlloc,
+                HeapSys:         m.HeapSys,
+                HeapReleased:    m.HeapReleased,
+                HeapSizeCurrent: m.HeapSys - m.HeapReleased,
+                Mallocs:         m.Mallocs,
+                Frees:           m.Frees,
+        }
+}</span>
+</pre>
+		
+		<pre class="file" id="file15" style="display: none">package strings
+
+import "strings"
+
+func IsQuoted(s string) bool <span class="cov8" title="1">{
+        return len(s) &gt; 2 &amp;&amp;
+                ((strings.HasPrefix(s, "'") &amp;&amp; strings.HasSuffix(s, "'")) ||
+                        (strings.HasPrefix(s, `"`) &amp;&amp; strings.HasSuffix(s, `"`)))
+}</span>
+
+func TrimQuotes(s string) string <span class="cov8" title="1">{
+        if IsQuoted(s) </span><span class="cov8" title="1">{
+                return s[1 : len(s)-1]
+        }</span>
+
+        <span class="cov0" title="0">return s</span>
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
